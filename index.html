@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>太陽光発電設備点検報告書システム</title>
+    <!-- Tailwind CSS for modern UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Vue 3 for reactivity -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+        :root {
+            --report-blue: #1e3a8a;
+            --report-bg: #f8fafc;
+        }
+
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: var(--report-bg);
+            color: #334155;
+        }
+
+        /* 印刷設定 */
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 0;
+            }
+
+            body {
+                background-color: white !important;
+                margin: 0;
+                padding: 0;
+            }
+
+            .no-print {
+                display: none !important;
+            }
+
+            .print-page {
+                width: 210mm;
+                height: 296mm;
+                position: relative;
+                padding: 15mm 15mm;
+                box-sizing: border-box;
+                page-break-after: always;
+                overflow: hidden;
+                background: white;
+            }
+
+            .print-page:last-child {
+                page-break-after: auto;
+            }
+
+            .shadow-lg {
+                box-shadow: none !important;
+            }
+        }
+
+        /* 編集画面のスタイル */
+        .input-card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            margin-bottom: 2rem;
+            padding: 1.5rem;
+        }
+
+        /* チェックリストテーブル */
+        .checklist-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 9pt;
+        }
+        .checklist-table th, .checklist-table td {
+            border: 1px solid #000;
+            padding: 4px 6px;
+        }
+        .checklist-table th {
+            background-color: #f1f5f9;
+        }
+
+        /* 写真レイアウトの動的最適化 */
+        .photo-container {
+            display: grid;
+            gap: 20px;
+            height: 100%;
+        }
+
+        .layout-landscape {
+            grid-template-rows: repeat(3, minmax(0, 1fr));
+        }
+
+        .layout-portrait {
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+        }
+
+        .photo-block {
+            break-inside: avoid;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid #e2e8f0;
+            padding: 10px;
+        }
+
+        .photo-frame {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            background: #f1f5f9;
+        }
+
+        .photo-frame img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .caption-area {
+            margin-top: 8px;
+            border-top: 1px solid #cbd5e1;
+            padding-top: 6px;
+        }
+    </style>
+</head>
+<body class="antialiased">
+
+<div id="app" class="min-h-screen">
+    <!-- UI：編集モード -->
+    <div v-if="!isPrintPreview" class="no-print max-w-5xl mx-auto p-4 pb-24">
+        <header class="flex items-center justify-between mb-8 pt-4">
+            <h1 class="text-2xl font-bold text-gray-800 flex items-center">
+                <i data-lucide="file-text" class="mr-2 text-blue-700"></i>
+                報告書作成システム
+            </h1>
+            <div class="flex gap-2">
+                <button @click="saveToLocal" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-full font-bold transition-all flex items-center shadow-lg">
+                    <i data-lucide="save" class="mr-2 w-5 h-5"></i>
+                    保存
+                </button>
+                <button @click="generatePreview" class="bg-blue-700 hover:bg-blue-800 text-white px-6 py-2 rounded-full font-bold transition-all flex items-center shadow-lg">
+                    <i data-lucide="printer" class="mr-2 w-5 h-5"></i>
+                    印刷プレビュー
+                </button>
+            </div>
+        </header>
+
+        <!-- データ一覧表示 -->
+        <section v-if="savedReports.length > 0" class="input-card">
+            <h2 class="text-lg font-bold mb-4 flex items-center border-b pb-2">
+                <i data-lucide="database" class="mr-2 w-5 h-5 text-green-600"></i>
+                保存済みデータ一覧
+            </h2>
+            <div class="grid grid-cols-1 gap-2">
+                <div v-for="(rep, index) in savedReports" :key="rep.id" class="flex items-center justify-between p-3 bg-gray-50 rounded hover:bg-gray-100 transition-colors">
+                    <div>
+                        <span class="font-bold">{{ rep.siteName || '無題の現場' }}</span>
+                        <span class="ml-3 text-sm text-gray-500">{{ rep.date }} / {{ rep.customerName }}</span>
+                    </div>
+                    <div class="flex gap-2">
+                        <button @click="loadReport(index)" class="text-blue-600 hover:bg-blue-100 px-3 py-1 rounded text-sm font-bold transition-colors">呼出</button>
+                        <button @click="deleteReport(index)" class="text-red-600 hover:bg-red-100 px-3 py-1 rounded text-sm font-bold transition-colors">削除</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ① 表紙データ入力 -->
+        <section class="input-card">
+            <h2 class="text-lg font-bold mb-4 flex items-center border-b pb-2">
+                <i data-lucide="info" class="mr-2 w-5 h-5 text-blue-600"></i>
+                基本情報
+            </h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="md:col-span-2">
+                    <label class="block text-sm font-medium text-gray-600">報告書タイトル</label>
+                    <input v-model="form.title" type="text" class="w-full mt-1 p-2 border rounded border-gray-300">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">お客様名</label>
+                    <input v-model="form.customerName" type="text" class="w-full mt-1 p-2 border rounded border-gray-300">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">現場名</label>
+                    <input v-model="form.siteName" type="text" class="w-full mt-1 p-2 border rounded border-gray-300">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">点検日</label>
+                    <input v-model="form.date" type="date" class="w-full mt-1 p-2 border rounded border-gray-300">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">点検者</label>
+                    <input v-model="form.inspector" type="text" class="w-full mt-1 p-2 border rounded border-gray-300">
+                </div>
+            </div>
+        </section>
+
+        <!-- ② チェックリスト入力 -->
+        <section class="input-card">
+            <h2 class="text-lg font-bold mb-4 flex items-center border-b pb-2">
+                <i data-lucide="list-checks" class="mr-2 w-5 h-5 text-blue-600"></i>
+                目視点検チェックリスト
+            </h2>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="bg-gray-50">
+                            <th class="p-2 border">№</th>
+                            <th class="p-2 border">点検項目</th>
+                            <th class="p-2 border w-32">検査結果</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="(item, index) in checklist" :key="index">
+                            <td class="p-2 border text-center">{{ index + 1 }}</td>
+                            <td class="p-2 border">{{ item.name }}</td>
+                            <td class="p-2 border text-center">
+                                <select v-model="item.result" class="w-full p-1 border rounded bg-white">
+                                    <option value="">(未選択)</option>
+                                    <option value="〇">〇</option>
+                                    <option value="×">×</option>
+                                    <option value="－">－</option>
+                                </select>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="mt-4 grid grid-cols-1 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">補足事項</label>
+                    <textarea v-model="form.notes" rows="3" class="w-full mt-1 p-2 border rounded border-gray-300"></textarea>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-600">総括</label>
+                    <textarea v-model="form.summary" rows="2" class="w-full mt-1 p-2 border rounded border-gray-300"></textarea>
+                </div>
+            </div>
+        </section>
+
+        <!-- ③ 写真追加エリア -->
+        <section class="input-card">
+            <h2 class="text-lg font-bold mb-4 flex items-center border-b pb-2">
+                <i data-lucide="camera" class="mr-2 w-5 h-5 text-blue-600"></i>
+                写真登録
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                <div v-for="(photo, index) in photos" :key="index" class="border rounded-lg p-3 bg-gray-50 relative">
+                    <button @click="removePhoto(index)" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow-md">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                    <div class="aspect-video bg-gray-200 rounded overflow-hidden mb-3">
+                        <img :src="photo.url" class="w-full h-full object-cover">
+                    </div>
+                    <input v-model="photo.location" type="text" placeholder="撮影箇所" class="w-full mb-2 p-2 text-sm border rounded">
+                    <textarea v-model="photo.comment" rows="2" placeholder="コメント" class="w-full p-2 text-sm border rounded"></textarea>
+                </div>
+                <label class="border-2 border-dashed border-gray-300 rounded-lg p-8 flex flex-col items-center justify-center cursor-pointer hover:bg-blue-50 transition-all min-h-[200px]">
+                    <i data-lucide="image-plus" class="w-12 h-12 text-gray-400 mb-2"></i>
+                    <span class="text-gray-600 font-medium">写真を登録</span>
+                    <input type="file" accept="image/*" multiple class="hidden" @change="handleFileUpload">
+                </label>
+            </div>
+        </section>
+    </div>
+
+    <!-- UI：印刷プレビューモード -->
+    <div v-if="isPrintPreview" class="print-container">
+        <!-- 操作バー -->
+        <div class="no-print fixed bottom-6 left-1/2 -translate-x-1/2 flex gap-4 z-50">
+            <button @click="isPrintPreview = false" class="bg-gray-800 text-white px-6 py-3 rounded-full font-bold shadow-2xl flex items-center">
+                <i data-lucide="arrow-left" class="mr-2"></i> 戻る
+            </button>
+            <button @click="executePrint" class="bg-blue-600 text-white px-8 py-3 rounded-full font-bold shadow-2xl flex items-center scale-110">
+                <i data-lucide="printer" class="mr-2"></i> 印刷・PDF保存
+            </button>
+        </div>
+
+        <!-- 1ページ目：表紙 -->
+        <div class="print-page flex flex-col justify-center items-center text-center">
+            <div class="absolute top-10 left-10 text-xl font-bold text-blue-900">ESCO Corp</div>
+            <div class="w-full border-t-8 border-blue-900 pt-16 mb-20"></div>
+            <h2 class="text-2xl font-bold text-blue-900 mb-4">報告書</h2>
+            <h1 class="text-4xl font-bold mb-24 border-b-2 border-gray-800 pb-4 px-12">{{ form.title }}</h1>
+            <table class="w-full max-w-lg text-left text-xl">
+                <tr class="border-b border-gray-300"><th class="py-4 font-medium text-gray-600 w-1/3">お客様名</th><td class="py-4 font-bold">{{ form.customerName }}</td></tr>
+                <tr class="border-b border-gray-300"><th class="py-4 font-medium text-gray-600 w-1/3">現場名</th><td class="py-4 font-bold">{{ form.siteName }}</td></tr>
+                <tr class="border-b border-gray-300"><th class="py-4 font-medium text-gray-600">点検日</th><td class="py-4 font-bold">{{ formatDate(form.date) }}</td></tr>
+                <tr class="border-b border-gray-300"><th class="py-4 font-medium text-gray-600">点検者</th><td class="py-4">{{ form.inspector }}</td></tr>
+            </table>
+            <div class="mt-auto w-full text-sm text-gray-400 flex justify-between"><span>ESCO Corp Solar Report System</span><span>Page 1</span></div>
+        </div>
+
+        <!-- 2ページ目：点検概要 -->
+        <div class="print-page flex flex-col">
+            <div class="flex justify-between items-center mb-8 border-b-2 border-blue-900 pb-2">
+                <h2 class="text-xl font-bold text-blue-900">■ 点検概要</h2>
+                <span class="text-sm text-gray-500">{{ form.siteName }}</span>
+            </div>
+            <div class="mb-8">
+                <h3 class="bg-gray-100 p-2 font-bold mb-4 border-l-4 border-blue-900">1. 点検内容</h3>
+                <p class="px-4 text-lg">太陽光発電設備 目視定期点検</p>
+            </div>
+            <div class="flex-grow">
+                <h3 class="bg-gray-100 p-2 font-bold mb-4 border-l-4 border-blue-900">2. 総括</h3>
+                <div class="px-4 text-lg whitespace-pre-wrap">{{ form.summary }}</div>
+            </div>
+            <div class="mt-auto w-full text-sm text-gray-400 flex justify-between"><span>Page 2</span></div>
+        </div>
+
+        <!-- 3ページ目：チェックリスト -->
+        <div class="print-page flex flex-col">
+            <div class="mb-4 text-center">
+                <h2 class="text-xl font-bold border-b-2 border-black inline-block px-4">太陽光発電設備　目視点検チェックリスト</h2>
+            </div>
+            
+            <div class="flex justify-between text-[10pt] mb-2">
+                <div>サイト名：<span class="border-b border-black px-4">{{ form.siteName }}</span></div>
+                <div>管理№：<span class="border-b border-black px-4">{{ formatDate(form.date) }}</span></div>
+                <div>担当：<span class="border-b border-black px-4">{{ form.inspector }}</span></div>
+            </div>
+
+            <p class="text-[8pt] text-right mb-1">※良好な場合は○、問題のある場合は×、検査不能な場合は-を記入</p>
+
+            <table class="checklist-table">
+                <thead>
+                    <tr>
+                        <th class="w-24">主なチェック項目</th>
+                        <th class="w-8">№</th>
+                        <th>点検項目</th>
+                        <th class="w-16">検査結果</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="(item, index) in checklist" :key="index">
+                        <td v-if="index === 0" rowspan="7" class="text-center font-bold">モジュール・架台</td>
+                        <td v-if="index === 7" rowspan="6" class="text-center font-bold text-[8pt]">接続箱</td>
+                        <td v-if="index === 13" rowspan="7" class="text-center font-bold">パワーコンディショナー</td>
+                        <td v-if="index === 20" rowspan="4" class="text-center font-bold">売電メーターBOX</td>
+                        <td v-if="index === 24" rowspan="4" class="text-center font-bold">日射計・気温計</td>
+                        <td v-if="index === 28" rowspan="3" class="text-center font-bold">監視カメラ</td>
+                        <td v-if="index === 31" rowspan="3" class="text-center font-bold">門扉・フェンス</td>
+                        <td class="text-center">{{ index + 1 }}</td>
+                        <td>{{ item.name }}</td>
+                        <td class="text-center font-bold" :class="{'text-red-600': item.result === '×'}">{{ item.result }}</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="mt-4 border border-black p-2 min-h-[80px]">
+                <div class="font-bold text-[9pt] border-b border-gray-300 mb-1">補足事項</div>
+                <div class="text-[9pt] whitespace-pre-wrap">{{ form.notes }}</div>
+            </div>
+
+            <div class="mt-4 border border-black p-2 min-h-[40px]">
+                <div class="font-bold text-[9pt] border-b border-gray-300 mb-1">総括</div>
+                <div class="text-[9pt] whitespace-pre-wrap">{{ form.summary }}</div>
+            </div>
+
+            <div class="mt-auto w-full text-[8pt] text-gray-400 flex justify-between"><span>Page 3</span></div>
+        </div>
+
+        <!-- 4ページ目以降：写真台帳 -->
+        <div v-for="(pagePhotos, pageIdx) in chunkedPhotos" :key="pageIdx" class="print-page flex flex-col">
+            <div class="flex justify-between items-center mb-6 border-b-2 border-blue-900 pb-2">
+                <h2 class="text-xl font-bold text-blue-900">■ 写真台帳 ({{ pageIdx + 1 }})</h2>
+                <span class="text-sm text-gray-500">{{ form.siteName }}</span>
+            </div>
+            <div class="photo-container" :class="getLayoutClass(pagePhotos)">
+                <div v-for="(photo, pIdx) in pagePhotos" :key="pIdx" class="photo-block shadow-sm">
+                    <div class="photo-frame">
+                        <img :src="photo.url" @load="onImageLoad($event, photo)">
+                    </div>
+                    <div class="caption-area">
+                        <div class="text-sm font-bold text-blue-900">［{{ photo.location || '撮影箇所未入力' }}］</div>
+                        <div class="text-sm text-gray-700 mt-1 leading-snug">{{ photo.comment || '-' }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-auto w-full text-sm text-gray-400 flex justify-between"><span>Page {{ pageIdx + 4 }}</span></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
+
+    createApp({
+        setup() {
+            const isPrintPreview = ref(false);
+            const savedReports = ref([]);
+            const currentReportId = ref(null);
+
+            const initialForm = {
+                title: '太陽光発電設備 目視点検報告書',
+                customerName: '',
+                siteName: '',
+                date: '',
+                inspector: '',
+                notes: '',
+                summary: ''
+            };
+
+            const form = reactive({...initialForm});
+
+            const initialChecklist = [
+                { name: "モジュールガラス表面の汚れ・破損", result: "" },
+                { name: "モジュールの腐食・発錆", result: "" },
+                { name: "架台の腐食・発錆", result: "" },
+                { name: "架台のボルトナットの緩み、損傷", result: "" },
+                { name: "接続ケーブル・設置線の損傷、断線、腐食", result: "" },
+                { name: "日射を遮るものの有無", result: "" },
+                { name: "基礎部のひび割れ、破損", result: "" },
+                { name: "外箱の腐食・錆・破損", result: "" },
+                { name: "外箱の据付状況", result: "" },
+                { name: "外箱内の汚れ、虫の侵入の有無", result: "" },
+                { name: "防水箇所の破損劣化、雨水浸入痕の有無", result: "" },
+                { name: "配線・接続部・端子の緩み・腐食・焼損跡", result: "" },
+                { name: "ブレーカーの破損・発熱", result: "" },
+                { name: "正常な動作", result: "" },
+                { name: "外箱の腐食・錆・破損", result: "" },
+                { name: "外箱の据付状況、ガタツキ", result: "" },
+                { name: "防水箇所の破損劣化、雨水浸入痕の有無", result: "" },
+                { name: "配線・接続部・端子の緩み・腐食・焼損跡", result: "" },
+                { name: "運転時の異音・異臭・発熱", result: "" },
+                { name: "表示部の異常の確認", result: "" },
+                { name: "外箱の腐食・錆・破損", result: "" },
+                { name: "外箱の据付状況、ガタツキ", result: "" },
+                { name: "配線・接続部・端子の緩み・腐食・焼損跡", result: "" },
+                { name: "メーターの動作", result: "" },
+                { name: "外観の状況・汚れ", result: "" },
+                { name: "計器の据付状況", result: "" },
+                { name: "配線・接続部・端子の緩み・腐食・焼損跡", result: "" },
+                { name: "水平器の表示確認", result: "" },
+                { name: "外観の状況・汚れ", result: "" },
+                { name: "機器の据付状況", result: "" },
+                { name: "配線・接続部・端子の緩み・腐食・焼損跡", result: "" },
+                { name: "鍵の錆・破損", result: "" },
+                { name: "フェンスの破損", result: "" },
+                { name: "害獣の侵入痕の有無", result: "" }
+            ];
+
+            const checklist = ref(JSON.parse(JSON.stringify(initialChecklist)));
+            const photos = ref([]);
+
+            const handleFileUpload = (event) => {
+                const files = event.target.files;
+                Array.from(files).forEach(file => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        photos.value.push({ url: e.target.result, location: '', comment: '', aspectRatio: 1.33 });
+                        nextTick(() => lucide.createIcons());
+                    };
+                    reader.readAsDataURL(file);
+                });
+            };
+
+            const removePhoto = (index) => { photos.value.splice(index, 1); };
+
+            const formatDate = (dateStr) => {
+                if (!dateStr) return '年 月 日';
+                const d = new Date(dateStr);
+                return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+            };
+
+            const onImageLoad = (event, photo) => {
+                photo.aspectRatio = event.target.naturalWidth / event.target.naturalHeight;
+            };
+
+            const chunkedPhotos = computed(() => {
+                const pages = [];
+                let currentPage = [];
+                let i = 0;
+                while (i < photos.value.length) {
+                    const photo = photos.value[i];
+                    const pageSize = photo.aspectRatio < 1.0 ? 2 : 3;
+                    currentPage.push(photo);
+                    if (currentPage.length >= pageSize || i === photos.value.length - 1) {
+                        pages.push([...currentPage]);
+                        currentPage = [];
+                    }
+                    i++;
+                }
+                return pages;
+            });
+
+            const getLayoutClass = (pagePhotos) => {
+                return pagePhotos.some(p => p.aspectRatio < 1.0) ? 'layout-portrait' : 'layout-landscape';
+            };
+
+            const generatePreview = () => {
+                isPrintPreview.value = true;
+                window.scrollTo(0, 0);
+                nextTick(() => lucide.createIcons());
+            };
+
+            const executePrint = () => { window.print(); };
+
+            // 保存・読込機能
+            const saveToLocal = () => {
+                const data = {
+                    id: currentReportId.value || Date.now(),
+                    form: {...form},
+                    checklist: checklist.value,
+                    photos: photos.value
+                };
+
+                const index = savedReports.value.findIndex(r => r.id === data.id);
+                if (index > -1) {
+                    savedReports.value[index] = data;
+                } else {
+                    savedReports.value.push(data);
+                }
+
+                localStorage.setItem('solar_reports', JSON.stringify(savedReports.value));
+                currentReportId.value = data.id;
+                alert('保存しました。');
+            };
+
+            const loadReport = (index) => {
+                const data = savedReports.value[index];
+                Object.assign(form, data.form);
+                checklist.value = JSON.parse(JSON.stringify(data.checklist));
+                photos.value = data.photos;
+                currentReportId.value = data.id;
+                alert('データを読み込みました。');
+            };
+
+            const deleteReport = (index) => {
+                if (confirm('この報告書データを削除しますか？')) {
+                    savedReports.value.splice(index, 1);
+                    localStorage.setItem('solar_reports', JSON.stringify(savedReports.value));
+                    if (currentReportId.value) currentReportId.value = null;
+                }
+            };
+
+            const loadSavedList = () => {
+                const stored = localStorage.getItem('solar_reports');
+                if (stored) {
+                    savedReports.value = JSON.parse(stored);
+                }
+            };
+
+            onMounted(() => {
+                lucide.createIcons();
+                loadSavedList();
+            });
+
+            return {
+                form, checklist, photos, isPrintPreview, savedReports,
+                handleFileUpload, removePhoto, formatDate, generatePreview, 
+                executePrint, chunkedPhotos, onImageLoad, getLayoutClass,
+                saveToLocal, loadReport, deleteReport
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
